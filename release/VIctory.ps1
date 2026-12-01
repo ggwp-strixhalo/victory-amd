@@ -231,6 +231,11 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     }   # F3 still shows it
     # Opt-in startup video skipping, using the runtime's existing Bink fast-forward support.
     $e.VICTORY_SKIP_INTRO = if ($s.SkipIntro -eq 'On') { 1 } else { 0 }
+    # When Warm Shaders has populated host-pipelines.bin, automatically preload all ~84k pipelines at
+    # startup on 24 GB+ RAM PCs (0 ms first-draw stutter in new areas; 16 GB PCs still load on demand from the library).
+    if ($hw.RamGB -ge 24 -and (Test-Path -LiteralPath "$Root\cache\pipelines\warm-lib-done.txt") -and (Test-Path -LiteralPath "$Root\cache\pipelines\host-pipelines.bin")) {
+        $e.VICTORY_EARLY_ALL = 1
+    }
     # Advanced switches: KEY=value pairs separated by ';' (values may contain spaces).
     foreach ($kv in ($s.Extra -split ';')) { if ($kv.Trim() -match '^((?:VICTORY|MIMALLOC)_\w+)=(.*)$') { $e[$Matches[1]] = $Matches[2].Trim() } }
     [pscustomobject]@{ Env = $e; Console = $console; Summary = "$q quality, $res, $($s.FrameRate)" }
@@ -335,6 +340,9 @@ function Start-Game($s, $hw) {
         if ($f) { $f.Hide() }
         Start-Process -FilePath (New-PrepCmd $hw $false) -WorkingDirectory $Root -Wait
         if ($f) { $f.Show() }
+        if (-not (Test-Path env:VICTORY_EARLY_ALL) -and $hw.RamGB -ge 24 -and (Test-Path -LiteralPath "$Root\cache\pipelines\warm-lib-done.txt") -and (Test-Path -LiteralPath "$Root\cache\pipelines\host-pipelines.bin")) {
+            $env:VICTORY_EARLY_ALL = '1'
+        }
     }
     New-Item -ItemType Directory -Force "$Root\logs" | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -356,8 +364,9 @@ function New-PrepCmd($hw, $pause) {
     @('@echo off', 'title Preparing shaders (first time after an update: several minutes)',
       'echo Step 1/2: translating shaders (skips what is done)...',
       ".\victory.exe shaders `"%VICTORY_GAME_DIR%\shaders.rpf`" `"%VICTORY_GAME_DIR%\$GameExeName`"",
-      'echo Step 2/2: compiling pipelines (skips what is done)...',
-      ".\victory.exe warm --jobs $jobs") + $end + @('(goto) 2>nul & del "%~f0"') | Set-Content -LiteralPath $cmd -Encoding ASCII
+      'echo Step 2/2: compiling pipelines into pipeline library (skips what is done)...',
+      'set VICTORY_LOG=warn',
+      ".\victory.exe warm --library --jobs $jobs") + $end + @('(goto) 2>nul & del "%~f0"') | Set-Content -LiteralPath $cmd -Encoding ASCII
     $cmd
 }
 
@@ -461,7 +470,7 @@ $help = @{
     FrameGen    = "Needs the Upscaler on. Doubles the frames you see, not the game speed.`nBelow about 25 real fps it smears moving objects."
     Performance = "Uses less video memory and RAM: textures at most 512 px, smaller spare buffers.`n`nOn Series X it also turns OFF FSR and frame generation (the PC FSR there only runs as FSR to 4K, which needs the memory). Upscaler, Upscale quality and Frame generation then do nothing.`n`nLeave it off on 16 GB cards and PCs with 32 GB of RAM."
     Ultrawide   = "Off by default (the mod can break the pause map). On: on a monitor wider than 16:9 (21:9, 32:9) the game runs at the monitor's size with the right FOV and HUD (the free VI-Ultrawide mod, downloaded once).`nWith FSR and frame generation there: Series X profile. On Series S the game's own upscaler runs.`nOff: the profile's own size, shown with bars."
-    Precompile  = "Before every start, compiles the shaders earlier sessions met, so play does not stutter.`nAbout a second when nothing changed; several minutes after an update or a driver update."
+    Precompile  = "Before every start, compiles all recorded pipelines into host-pipelines.bin so play does not stutter in new areas.`nOn PCs with 24 GB+ RAM, preloading all pipelines at startup (VICTORY_EARLY_ALL=1) defaults to On automatically once warmed (16 GB PCs load from host-pipelines.bin on demand to save RAM).`nA few seconds when nothing changed; several minutes after an update or a driver update."
 }
 function Add-Row($label, $key, $items) {
     $l = New-Object Windows.Forms.Label -Property @{ Text = $label; Location = "22,$($script:y + 3)"; Size = '150,24' }
@@ -535,6 +544,7 @@ foreach ($b in $btns) {
     $bt = New-Object Windows.Forms.Button -Property @{ Text = $b[0]; Location = "$x,$y"; Size = '88,32'; FlatStyle = 'Flat'; BackColor = $Panel; ForeColor = $Text; Font = New-Object Drawing.Font('Segoe UI', 8.5) }
     $bt.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(70, 22, 26)
     $bt.Add_Click($b[1]); $f.Controls.Add($bt); $x += 92
+    if ($b[0] -eq 'Warm Shaders') { $tips.SetToolTip($bt, "Translates all shaders and saves all recorded pipelines into host-pipelines.bin.`nOn 24 GB+ RAM PCs, preloading all pipelines at startup defaults to On automatically once warmed (16 GB PCs load on demand to save RAM).") }
 }
 $f.Add_FormClosing({ try { Read-Form; Save-Settings $s } catch { } })
 Show-Tier
