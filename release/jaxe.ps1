@@ -39,6 +39,7 @@ function Show-Msg($text, $buttons = 'OK', $icon = 'Information') { [Windows.Form
 # ---------- hardware ----------
 function Get-Hardware {
     $gpus = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'AMD|Radeon' -and $_.Name -notmatch 'Graphics$' }
+    if (-not $gpus) { $gpus = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'Radeon.*(?:80\d{2}S|\b8\d{2}M\b)' } }
     if (-not $gpus) { $gpus = Get-CimInstance Win32_VideoController }
     $gpu = $gpus | Select-Object -First 1
     $name = $gpu.Name
@@ -54,7 +55,7 @@ function Get-Hardware {
     if (-not $vram -and $gpu.AdapterRAM) { $vram = [uint64]$gpu.AdapterRAM; $warn += 'VRAM read from WMI, may show max 4 GB' }
     if (-not $vram) { $warn += 'VRAM unknown, Auto uses Low' }
     $gen = switch -Regex ($name) {
-        'RX\s*9\d{3}' { 'RDNA4' } 'RX\s*7\d{3}' { 'RDNA3' } 'RX\s*6\d{3}' { 'RDNA2' } default { 'Unknown' }
+        'RX\s*9\d{3}' { 'RDNA4' } '80\d{2}S|\b8\d{2}M\b' { 'RDNA3.5' } 'RX\s*7\d{3}' { 'RDNA3' } 'RX\s*6\d{3}' { 'RDNA2' } default { 'Unknown' }
     }
     if ($gen -eq 'Unknown') { $warn += 'GPU not recognized (needs AMD RX 6000 or newer)' }
     [pscustomobject]@{
@@ -203,10 +204,10 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
 
     # Upscaler: FSR 4 (RDNA4 / RX 9000) or FSR 3.1 (any card) at the chosen quality; Off = the game's own.
     $up = ($s.Upscaler -replace ' \(.*$', '')
-    if ($up -eq 'Auto') { $up = if ($hw.Gen -in 'RDNA4', 'RDNA3', 'RDNA2') { 'FSR 4' } else { 'FSR 3' } }
-    # FSR 4: RX 9000 always; RX 7000 / RX 6000 with a 2026 driver (AMD's INT8 FSR 4.1). The runtime asks the
+    if ($up -eq 'Auto') { $up = if ($hw.Gen -in 'RDNA4', 'RDNA3.5', 'RDNA3', 'RDNA2') { 'FSR 4' } else { 'FSR 3' } }
+    # FSR 4: RX 9000 always; RX 7000 / RX 6000 / RDNA 3.5 with a 2026 driver (AMD's INT8 FSR 4.1). The runtime asks the
     # driver and falls back to FSR 3.1 by itself when the card is not offered FSR 4 (said in the log).
-    if ($up -eq 'FSR 4' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $up = 'FSR 3' }
+    if ($up -eq 'FSR 4' -and $hw.Gen -notin 'RDNA4', 'RDNA3.5', 'RDNA3', 'RDNA2') { $up = 'FSR 3' }
     if ($up -eq 'Off') { $e.JAXE_FSR_4K = '0'; $e.JAXE_FSR_PC = 0 }
     else {
         if ($up -eq 'FSR 3') { $e.JAXE_FSR_VERSION = 3 }
@@ -217,7 +218,7 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     # FG 4 (ML) is the driver's, RX 9000 only: on RX 6000/7000 it is refused and the game uses FG 3 itself.
     if ($fg -eq 'Auto') { $fg = if ($hw.Gen -eq 'RDNA4') { 'FSR 4 FG' } else { 'FSR 3 FG' } }
     if ($s.FrameRate -eq 'Locked 30 + Frame Gen' -and $fg -eq 'Off') { $fg = 'FSR 3 FG' }
-    if ($fg -eq 'FSR 4 FG' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $fg = 'FSR 3 FG' }
+    if ($fg -eq 'FSR 4 FG' -and $hw.Gen -notin 'RDNA4', 'RDNA3.5', 'RDNA3', 'RDNA2') { $fg = 'FSR 3 FG' }
     if ($up -eq 'Off') { $fg = 'Off' }
     if ($ownUp) {
         # The game's own upscaler at this size (see the output size above): no PC FSR, no frame generation.
